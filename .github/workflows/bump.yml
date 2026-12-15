@@ -5,24 +5,73 @@ on:
     - cron: "0 */6 * * *"
   workflow_dispatch:
 
-permissions:
-  contents: write
-  pull-requests: write
+permissions: {}
+
+concurrency:
+  group: bump-baidupcs-rust
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash -xeuo pipefail {0}
 
 jobs:
   bump:
     runs-on: macos-latest
+    permissions:
+      contents: write
+      pull-requests: write
     steps:
-      - uses: actions/checkout@v4
+      - name: Set up Homebrew
+        id: set-up-homebrew
+        uses: Homebrew/actions/setup-homebrew@b5774e604ae5b43db5b6eb59a831cb604f1ce660 # 2026.12.07.1
 
-      - name: Tap this repo
-        run: brew tap ${{ github.repository_owner }}/baidupcs "$GITHUB_WORKSPACE"
+      - name: Set up git
+        id: git_setup
+        uses: Homebrew/actions/git-user-config@b5774e604ae5b43db5b6eb59a831cb604f1ce660 # 2026.12.07.1
 
-      - name: Bump if new upstream release exists
+      # A PR opened with GITHUB_TOKEN starts pull_request workflow runs in an
+      # approval-required state, so merge it here instead of relying on a
+      # separate pull_request-triggered auto-merge workflow.
+      - name: Bump formula and merge its pull request
         env:
           HOMEBREW_GITHUB_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HOMEBREW_GIT_COMMITTER_NAME: ${{ steps.git_setup.outputs.name }}
+          HOMEBREW_GIT_COMMITTER_EMAIL: ${{ steps.git_setup.outputs.email }}
+          TAP_NAME: ${{ steps.set-up-homebrew.outputs.tap-name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          brew bump-formula-pr \
-            --no-browse \
-            --no-audit \
-            ${{ github.repository_owner }}/baidupcs/baidupcs-rust
+          brew bump --no-fork --open-pr --bump-synced --tap="$TAP_NAME" | tee bump.log
+
+          pr_urls="$(grep -Eo "https://github\\.com/${GITHUB_REPOSITORY}/pull/[0-9]+" bump.log || true)"
+          if [[ -z "$pr_urls" ]]; then
+            echo "No bump pull request to merge."
+            exit 0
+          fi
+
+          while IFS= read -r pr_url; do
+            [[ -n "$pr_url" ]] || continue
+
+            pr_info="$(gh pr view "$pr_url" --json author,state --jq '.author.login + " " + .state')"
+            read -r author state <<< "$pr_info"
+            if [[ "$author" != "github-actions[bot]" || "$state" != "OPEN" ]]; then
+              echo "Skipping ${pr_url} (author=${author}, state=${state})"
+              continue
+            fi
+
+            merged=false
+            for attempt in 1 2 3; do
+              if gh pr merge --squash "$pr_url"; then
+                merged=true
+                break
+              fi
+              echo "Merge attempt ${attempt} failed for ${pr_url}; retrying in 10s..."
+              sleep 10
+            done
+
+            if [[ "$merged" != "true" ]]; then
+              echo "Failed to merge ${pr_url}" >&2
+              exit 1
+            fi
+          done <<< "$pr_urls"

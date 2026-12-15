@@ -16,10 +16,13 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Tap this repo
-        run: brew tap ${{ github.repository_owner }}/baidupcs "$GITHUB_WORKSPACE"
+        run: brew tap ${{ github.repository_owner }}/baidupcs-rust "$GITHUB_WORKSPACE"
 
       - name: Audit
-        run: brew audit --strict ${{ github.repository_owner }}/baidupcs/baidupcs-rust
+        run: brew audit --strict ${{ github.repository_owner }}/baidupcs-rust/baidupcs-rust
 
       - name: Install
-        run: brew install --verbose ${{ github.repository_owner }}/baidupcs/baidupcs-rust
+        run: brew install --verbose ${{ github.repository_owner }}/baidupcs-rust/baidupcs-rust
+
+      - name: Test
+        run: brew test ${{ github.repository_owner }}/baidupcs-rust/baidupcs-rust
