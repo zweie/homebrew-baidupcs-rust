@@ -20,7 +20,6 @@ jobs:
     runs-on: macos-latest
     permissions:
       contents: write
-      pull-requests: write
     steps:
       - name: Set up Homebrew
         id: set-up-homebrew
@@ -30,64 +29,33 @@ jobs:
         id: git_setup
         uses: Homebrew/actions/git-user-config@b5774e604ae5b43db5b6eb59a831cb604f1ce660 # 2026.12.07.1
 
-      # A failed PR creation can leave the pushed bump branch behind, making the
-      # next run fail with a non-fast-forward push. Remove stale bump branches
-      # that do not belong to an open pull request before bumping.
-      - name: Remove stale bump branches
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          REPO_PATH: ${{ steps.set-up-homebrew.outputs.repository-path }}
-        run: |
-          open_pr_branches="$(gh pr list --state open --limit 100 --json headRefName --jq '.[].headRefName')"
-          bump_branches="$(git -C "$REPO_PATH" ls-remote --heads origin 'refs/heads/bump-*' | sed 's#.*refs/heads/##')"
-
-          while IFS= read -r branch; do
-            [[ -n "$branch" ]] || continue
-            if grep -Fxq "$branch" <<< "$open_pr_branches"; then
-              continue
-            fi
-
-            echo "Deleting stale bump branch: ${branch}"
-            gh api --method DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/${branch}" >/dev/null
-          done <<< "$bump_branches"
-
-      # A PR opened with GITHUB_TOKEN starts pull_request workflow runs in an
-      # approval-required state, so merge it here instead of relying on a
-      # separate pull_request-triggered auto-merge workflow.
-      - name: Bump formula and merge its pull request
+      - name: Bump formula and push directly to main
         env:
           HOMEBREW_GITHUB_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HOMEBREW_GIT_COMMITTER_NAME: ${{ steps.git_setup.outputs.name }}
           HOMEBREW_GIT_COMMITTER_EMAIL: ${{ steps.git_setup.outputs.email }}
           TAP_NAME: ${{ steps.set-up-homebrew.outputs.tap-name }}
+          REPO_PATH: ${{ steps.set-up-homebrew.outputs.repository-path }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
         run: |
-          brew bump --no-fork --open-pr --bump-synced --tap="$TAP_NAME" | tee bump.log
+          formula="$TAP_NAME/baidupcs-rust"
+          current_version="$(brew info --json=v2 --formula "$formula" | jq -r '.formulae[0].versions.stable')"
+          latest_tag="$(gh api "repos/komorebiCarry/BaiduPCS-Rust/releases/latest" --jq .tag_name)"
+          latest_version="${latest_tag#v}"
 
-          pr_numbers="$(gh pr list --state open --limit 100 \
-            --json number,author,headRefName \
-            --jq '.[] | select(.author.login == "github-actions[bot]" and (.headRefName | startswith("bump-"))) | .number')"
-          if [[ -z "$pr_numbers" ]]; then
-            echo "No bump pull request to merge."
+          if ! brew ruby -e 'exit(Gem::Version.new(ARGV[0]) > Gem::Version.new(ARGV[1]) ? 0 : 1)' "$latest_version" "$current_version"; then
+            echo "Already up to date: ${current_version} (latest upstream: ${latest_version})"
             exit 0
           fi
 
-          while IFS= read -r pr_number; do
-            [[ -n "$pr_number" ]] || continue
-            merged=false
-            for attempt in 1 2 3; do
-              if gh pr merge --squash "$pr_number"; then
-                merged=true
-                break
-              fi
-              echo "Merge attempt ${attempt} failed for PR #${pr_number}; retrying in 10s..."
-              sleep 10
-            done
+          echo "Bumping ${current_version} -> ${latest_version}"
+          brew bump-formula-pr --version="$latest_version" --write-only --no-audit "$formula"
 
-            if [[ "$merged" != "true" ]]; then
-              echo "Failed to merge PR #${pr_number}" >&2
-              exit 1
-            fi
-          done <<< "$pr_numbers"
+          brew audit --strict "$formula"
+          brew install --verbose "$formula"
+          brew test "$formula"
+
+          gh auth setup-git
+          git -C "$REPO_PATH" add Formula/baidupcs-rust.rb
+          git -C "$REPO_PATH" commit -m "baidupcs-rust ${latest_version}"
+          git -C "$REPO_PATH" push origin HEAD:main
