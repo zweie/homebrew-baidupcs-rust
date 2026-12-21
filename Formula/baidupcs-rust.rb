@@ -1,8 +1,8 @@
 class BaidupcsRust < Formula
   desc "百度网盘第三方客户端（Rust + Vue3）"
   homepage "https://github.com/komorebiCarry/BaiduPCS-Rust"
-  url "https://github.com/komorebiCarry/BaiduPCS-Rust/releases/download/v2.4.2/BaiduPCS-Rust-v2.4.2-macos-arm64.zip"
-  sha256 "6594d3744da44b87eba817ac10fb11a0ac911f4757e3c61a48de34a4c7370ff6"
+  url "https://github.com/komorebiCarry/BaiduPCS-Rust/releases/download/v2.5.0/BaiduPCS-Rust-v2.5.0-macos-arm64.zip"
+  sha256 "350ab3f8028ba85d120773ce1034ae73158327f4c7ea479930d276b618d8e434"
   license "Apache-2.0"
 
   livecheck do
