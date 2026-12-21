@@ -66,34 +66,28 @@ jobs:
         run: |
           brew bump --no-fork --open-pr --bump-synced --tap="$TAP_NAME" | tee bump.log
 
-          pr_urls="$(grep -Eo "https://github\\.com/${GITHUB_REPOSITORY}/pull/[0-9]+" bump.log || true)"
-          if [[ -z "$pr_urls" ]]; then
+          pr_numbers="$(gh pr list --state open --limit 100 \
+            --json number,author,headRefName \
+            --jq '.[] | select(.author.login == "github-actions[bot]" and (.headRefName | startswith("bump-"))) | .number')"
+          if [[ -z "$pr_numbers" ]]; then
             echo "No bump pull request to merge."
             exit 0
           fi
 
-          while IFS= read -r pr_url; do
-            [[ -n "$pr_url" ]] || continue
-
-            pr_info="$(gh pr view "$pr_url" --json author,state --jq '.author.login + " " + .state')"
-            read -r author state <<< "$pr_info"
-            if [[ "$author" != "github-actions[bot]" || "$state" != "OPEN" ]]; then
-              echo "Skipping ${pr_url} (author=${author}, state=${state})"
-              continue
-            fi
-
+          while IFS= read -r pr_number; do
+            [[ -n "$pr_number" ]] || continue
             merged=false
             for attempt in 1 2 3; do
-              if gh pr merge --squash "$pr_url"; then
+              if gh pr merge --squash "$pr_number"; then
                 merged=true
                 break
               fi
-              echo "Merge attempt ${attempt} failed for ${pr_url}; retrying in 10s..."
+              echo "Merge attempt ${attempt} failed for PR #${pr_number}; retrying in 10s..."
               sleep 10
             done
 
             if [[ "$merged" != "true" ]]; then
-              echo "Failed to merge ${pr_url}" >&2
+              echo "Failed to merge PR #${pr_number}" >&2
               exit 1
             fi
-          done <<< "$pr_urls"
+          done <<< "$pr_numbers"

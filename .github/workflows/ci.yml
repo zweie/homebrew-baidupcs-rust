@@ -18,6 +18,9 @@ jobs:
       - name: Tap this repo
         run: brew tap ${{ github.repository_owner }}/baidupcs-rust "$GITHUB_WORKSPACE"
 
+      - name: Trust this tap
+        run: brew trust ${{ github.repository_owner }}/baidupcs-rust
+
       - name: Audit
         run: brew audit --strict ${{ github.repository_owner }}/baidupcs-rust/baidupcs-rust
 
