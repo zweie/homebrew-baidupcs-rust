@@ -30,6 +30,28 @@ jobs:
         id: git_setup
         uses: Homebrew/actions/git-user-config@b5774e604ae5b43db5b6eb59a831cb604f1ce660 # 2026.12.07.1
 
+      # A failed PR creation can leave the pushed bump branch behind, making the
+      # next run fail with a non-fast-forward push. Remove stale bump branches
+      # that do not belong to an open pull request before bumping.
+      - name: Remove stale bump branches
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          REPO_PATH: ${{ steps.set-up-homebrew.outputs.repository-path }}
+        run: |
+          open_pr_branches="$(gh pr list --state open --limit 100 --json headRefName --jq '.[].headRefName')"
+          bump_branches="$(git -C "$REPO_PATH" ls-remote --heads origin 'refs/heads/bump-*' | sed 's#.*refs/heads/##')"
+
+          while IFS= read -r branch; do
+            [[ -n "$branch" ]] || continue
+            if grep -Fxq "$branch" <<< "$open_pr_branches"; then
+              continue
+            fi
+
+            echo "Deleting stale bump branch: ${branch}"
+            gh api --method DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/${branch}" >/dev/null
+          done <<< "$bump_branches"
+
       # A PR opened with GITHUB_TOKEN starts pull_request workflow runs in an
       # approval-required state, so merge it here instead of relying on a
       # separate pull_request-triggered auto-merge workflow.
